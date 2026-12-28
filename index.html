@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wajah Partikel ASCII</title>
+<meta name="claude:search" content="Halaman untuk mengubah foto wajah menjadi animasi ribuan partikel ala ASCII art yang berkumpul lalu zoom. Pengguna memilih foto dan memutar ulang animasinya.">
+<style>
+  body{margin:0;background:#000;color:#ddd;font:14px monospace;text-align:center}
+  :root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+  header{padding:12px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center}
+  button,input::file-selector-button{font:inherit;padding:10px 14px}
+  canvas{max-width:100%;max-height:85vh}
+</style>
+</head>
+<body>
+<header>
+  <input type="file" id="file" accept="image/*">
+  <button id="ulang">Putar ulang</button>
+  <label>Ukuran angka <input type="range" id="ukuran" min="1" max="5" value="2"></label>
+</header>
+<canvas id="c"></canvas>
+<script>
+const W = 800, H = 1000;     // ukuran kanvas
+const JARAK = 4;             // makin kecil = makin detail, makin berat
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+c.width = W; c.height = H;
+
+// angka 0-9 sebagai gambar kecil 3x5 (1 = titik menyala)
+const GLYPH = [
+  "111101101101111", "010110010010111", "111001111100111", "111001111001111",
+  "101101111001001", "111100111001111", "111100111101111", "111001001001001",
+  "111101111101111", "111101111001111"
+].map(pola => [...pola]
+  .map((v, i) => v === "1" ? [i % 3, Math.floor(i / 3)] : null)
+  .filter(Boolean));
+let partikel = [], mulai = 0, frame, foto, U = 2;  // U = ukuran angka
+
+// 1. Baca piksel foto lalu ubah jadi partikel
+function buatPartikel(img){
+  foto = img;
+  const t = document.createElement('canvas');
+  t.width = W; t.height = H;
+  const g = t.getContext('2d', {willReadFrequently:true});
+  const s = Math.max(W / img.width, H / img.height);
+  g.drawImage(img, (W - img.width*s)/2, (H - img.height*s)/2, img.width*s, img.height*s);
+  const jx = 4*U, jy = 6*U;                    // jarak antar angka
+  const kecil = document.createElement('canvas');   // warna dirata-rata per kotak
+  kecil.width = Math.ceil(W/jx); kecil.height = Math.ceil(H/jy);
+  const gk = kecil.getContext('2d', {willReadFrequently:true});
+  gk.imageSmoothingQuality = 'high';
+  gk.drawImage(t, 0, 0, W/jx, H/jy);
+  const d = gk.getImageData(0, 0, kecil.width, kecil.height).data;
+  partikel = [];
+  for(let y = 0; y < H; y += jy){
+    for(let x = 0; x < W; x += jx){
+      const i = ((y/jy)*kecil.width + x/jx) * 4;
+      const terang = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+      if(terang < 18) continue;               // latar gelap dilewati
+      const sudut = Math.random()*Math.PI*2, r = 200 + Math.random()*700;
+      partikel.push({
+        x, y,                                  // posisi tujuan
+        ax: W/2 + Math.cos(sudut)*r,           // posisi awal acak
+        ay: H/2 + Math.sin(sudut)*r,
+        r: d[i], g: d[i+1], b: d[i+2],
+        tunda: (x / W)*1.2 + Math.random()*0.8, // muncul dari kiri ke kanan
+        bentuk: GLYPH[Math.random()*GLYPH.length | 0]
+      });
+    }
+  }
+  putar();
+}
+
+// 2. Animasikan: berkumpul, lalu zoom pelan
+function gambar(now){
+  const t = (now - mulai) / 1000;
+  const layar = ctx.createImageData(W, H);
+  const buf = layar.data;
+  for(let i = 3; i < buf.length; i += 4) buf[i] = 255;
+
+  const z = 1 + Math.min(Math.max(t - 6, 0) / 8, 1) * 2;  // zoom 1x ke 3x
+  const cx = W*0.5, cy = H*0.4;                           // titik fokus zoom
+  const s = Math.max(1, Math.round(U*z));
+
+  for(const p of partikel){
+    let k = Math.min(Math.max((t - p.tunda) / 2.5, 0), 1);
+    if(k === 0) continue;
+    k = 1 - Math.pow(1 - k, 3);                            // gerak melambat
+    const X = ((p.ax + (p.x - p.ax)*k - cx)*z + cx) | 0;
+    const Y = ((p.ay + (p.y - p.ay)*k - cy)*z + cy) | 0;
+    for(const [gx, gy] of p.bentuk){
+      for(let dy = 0; dy < s; dy++){
+        for(let dx = 0; dx < s; dx++){
+          const px = X + gx*s + dx, py = Y + gy*s + dy;
+          if(px < 0 || px >= W || py < 0 || py >= H) continue;
+          const i = (py*W + px) * 4;
+          buf[i] = p.r*k; buf[i+1] = p.g*k; buf[i+2] = p.b*k;
+        }
+      }
+    }
+  }
+  ctx.putImageData(layar, 0, 0);
+  if(t < 14) frame = requestAnimationFrame(gambar);
+}
+
+function putar(){
+  cancelAnimationFrame(frame);
+  mulai = performance.now();
+  frame = requestAnimationFrame(gambar);
+}
+
+document.getElementById('ulang').onclick = () => partikel.length && putar();
+document.getElementById('file').onchange = e => {
+  const f = e.target.files[0];
+  if(!f) return;
+  const img = new Image();
+  img.onload = () => buatPartikel(img);
+  img.src = URL.createObjectURL(f);
+};
+
+document.getElementById('ukuran').onchange = e => {
+  U = Number(e.target.value);
+  if(foto) buatPartikel(foto);
+};
+
+ctx.fillStyle = '#ddd'; ctx.font = '28px monospace'; ctx.textAlign = 'center';
+ctx.fillText('Pilih foto wajah di atas', W/2, H/2);
+</script>
+</body>
+</html>
